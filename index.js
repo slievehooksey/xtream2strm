@@ -54,6 +54,8 @@ app.post('/options', (req, res) => {
 });
 
 app.get('/movies', async (req, res) => {
+if(!options.xtreamServer || !options.username || !options.password ){
+return;}
     console.log("Fetching movies");
     //http://localhost/movies?search=&offset=0&limit=10&searchable%5B%5D=stream_icon&searchable%5B%5D=name&searchable%5B%5D=rating_5based&searchable%5B%5D=stream_id
     await refreshMovieList();
@@ -90,7 +92,9 @@ app.get('/movies', async (req, res) => {
 });
 
 app.get('/series', async (req, res) => {
-    console.log("Fetching series");
+if(!options.xtreamServer || !options.username || !options.password ){
+return;}    
+console.log("Fetching series");
     await refreshSeriesList();
     var seriesResult = seriesData;
     if(req.query.sort && req.query.order){
@@ -211,6 +215,8 @@ async function subscribeToSeries(series_id){
 }
 
 async function refreshMovieList(force){
+if(!options.xtreamServer || !options.username || !options.password ){
+return;}
     if(lastRefreshedMovies < (Date.now() - 240000) || force){
     await axios.get(options.xtreamServer + '/player_api.php?username=' + options.username + '&password=' + options.password + '&action=get_vod_streams')
     .then(function (response) {
@@ -266,6 +272,8 @@ async function createSeriesFiles(series_id, path){
 }
 
 async function refreshSeriesList(force){
+if(!options.xtreamServer || !options.username || !options.password ){
+return;}
     if(lastRefreshedSeries < (Date.now() - 240000) || force){
     await axios.get(options.xtreamServer + '/player_api.php?username=' + options.username + '&password=' + options.password + '&action=get_series')
     .then(function (response) {
@@ -291,6 +299,8 @@ async function refreshSeriesList(force){
 
 
 async function updateSubscriptions(){
+if(!options.xtreamServer || !options.username || !options.password ){
+return;}
     await refreshSeriesList();
     var updatesOccurred = false;
     for(const subscribedSeries of options.subscribedSeries){
