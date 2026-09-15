@@ -121,6 +121,70 @@ app.get('/series', async (req, res) => {
     });
 });
 
+// Detailed VOD Info
+app.get('/movies/info/:id', async (req, res) => {
+    if (!options.xtreamServer || !options.username || !options.password) {
+        return res.status(400).json({ error: "Missing config options" });
+    }
+    try {
+        const url = `${options.xtreamServer}/player_api.php?username=${options.username}&password=${options.password}&action=get_vod_info&vod_id=${req.params.id}`;
+        const response = await axios.get(url);
+        res.json(response.data);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Detailed Series Info (episodes, plot, genres)
+app.get('/series/info/:id', async (req, res) => {
+    if (!options.xtreamServer || !options.username || !options.password) {
+        return res.status(400).json({ error: "Missing config options" });
+    }
+    try {
+        const url = `${options.xtreamServer}/player_api.php?username=${options.username}&password=${options.password}&action=get_series_info&series_id=${req.params.id}`;
+        const response = await axios.get(url);
+        res.json(response.data);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Video Proxy for browser streaming with Range header support
+app.get('/stream-proxy', async (req, res) => {
+    const targetUrl = req.query.url;
+    if (!targetUrl) return res.status(400).send("Target stream URL is required");
+
+    try {
+        const headers = {};
+        if (req.headers.range) {
+            headers['Range'] = req.headers.range;
+        }
+
+        const response = await axios({
+            method: 'get',
+            url: targetUrl,
+            responseType: 'stream',
+            headers: headers
+        });
+
+        res.status(response.status);
+        Object.keys(response.headers).forEach(header => {
+            res.setHeader(header, response.headers[header]);
+        });
+        res.setHeader('Access-Control-Allow-Origin', '*');
+
+        response.data.pipe(res);
+        req.on('close', () => {
+            if (response.data && typeof response.data.destroy === 'function') {
+                response.data.destroy();
+            }
+        });
+    } catch (error) {
+        console.error("Stream Proxy Error:", error.message);
+        res.status(502).send("Error streaming media from upstream server");
+    }
+});
+
 app.post('/movies/strm', async (req, res) => {
     const action = req.body.action;
     switch (action) {
