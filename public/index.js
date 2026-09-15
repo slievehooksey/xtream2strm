@@ -1,12 +1,3 @@
-/* global bootstrap: false */
-(() => {
-  'use strict'
-  const tooltipTriggerList = Array.from(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
-  tooltipTriggerList.forEach(tooltipTriggerEl => {
-    new bootstrap.Tooltip(tooltipTriggerEl)
-  })
-})()
-
 const xtreamServerInput = document.getElementById('xtreamServerInput');
 const usernameInput = document.getElementById('usernameInput');
 const passwordInput = document.getElementById('passwordInput');
@@ -15,204 +6,143 @@ const seriesPathInput = document.getElementById('seriesPathInput');
 
 getOptions();
 
-function getOptions(){
-  fetch('../options', {
-    method: 'get'
-})
-.then(response => response.json())
-.then(jsonData => {
-  console.log(jsonData);
- xtreamServerInput.value = jsonData.xtreamServer;
- usernameInput.value = jsonData.username;
- passwordInput.value = jsonData.password;
- vodPathInput.value = jsonData.vodPath;
- seriesPathInput.value = jsonData.seriesPath;
-})
+function showAlert(message, type = 'success') {
+  const alertContainer = document.getElementById('alertContainer');
+  alertContainer.innerHTML = `
+    <div class="alert alert-${type} alert-dismissible fade show" role="alert">
+      ${message}
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>`;
+  setTimeout(() => {
+    alertContainer.innerHTML = '';
+  }, 4000);
+}
 
-.catch(err => {
-        //error block
+function getOptions() {
+  fetch('../options', { method: 'GET' })
+    .then(response => response.json())
+    .then(jsonData => {
+      xtreamServerInput.value = jsonData.xtreamServer || '';
+      usernameInput.value = jsonData.username || '';
+      passwordInput.value = jsonData.password || '';
+      vodPathInput.value = jsonData.vodPath || '';
+      seriesPathInput.value = jsonData.seriesPath || '';
     })
-};
+    .catch(err => console.error("Error loading settings:", err));
+}
 
-function saveOptions(){
-const optionsBody = {
-  xtreamServer : xtreamServerInput.value,
-  username : usernameInput.value,
-  password : passwordInput.value,
-  vodPath : vodPathInput.value,
-  seriesPath : seriesPathInput.value
-};
+function saveOptions() {
+  const optionsBody = {
+    xtreamServer: xtreamServerInput.value,
+    username: usernameInput.value,
+    password: passwordInput.value,
+    vodPath: vodPathInput.value,
+    seriesPath: seriesPathInput.value
+  };
   fetch('../options', {
-    method: 'post',
-    headers: {
-      "Content-Type": "application/json",
-    },
+    method: 'POST',
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(optionsBody)
-})
-.then(response => response.json())
-.then(jsonData => {
-  console.log(jsonData)})
-
-.catch(err => {
-        //error block
-    })
-
+  })
+  .then(response => response.text())
+  .then(() => showAlert('Configuration saved successfully!'))
+  .catch(err => showAlert('Error saving configuration.', 'danger'));
 }
 
-imageFormatter = (value, row) => {
-  return `<img src='${value}' width=100>`
-}
+const imageFormatter = (value) => {
+  return value ? `<img src='${value}' class="img-thumbnail" style="max-width: 80px;">` : '';
+};
 
-ratingFormatter = (value, row, index, field) => {
+const ratingFormatter = (value, row, index) => {
   const type = row.series_id ? "series" : "movie";
-  return `<input id="${type}_${index}_rating" value="${parseFloat(value)}" type="text" class="rating-stars" data-theme="krajee-svg" data-min=0 data-max=5 data-step=0.1 data-size="lg"
-  title="${parseFloat(value)} stars">`
+  return `<input id="${type}_${index}_rating" value="${parseFloat(value) || 0}" type="text" class="rating-stars" data-theme="krajee-svg" data-min=0 data-max=5 data-step=0.1 data-size="sm" title="${parseFloat(value) || 0} stars">`;
 };
 
-dateStringFormatter = (value, row) => {
-  try{
-  return new Date(value).toLocaleDateString();
-} catch {
-  return null;
-}
+const dateStringFormatter = (value) => {
+  try {
+    return value ? new Date(value).toLocaleDateString() : '';
+  } catch {
+    return '';
+  }
 };
 
-epochFormatter = (value, row) => {
-  try{
-  return new Date(parseInt(value)*1000).toLocaleDateString();
-} catch {
-  return null;
-}
+const epochFormatter = (value) => {
+  try {
+    return value ? new Date(parseInt(value, 10) * 1000).toLocaleDateString() : '';
+  } catch {
+    return '';
+  }
 };
 
-function subMovies(stream_id, action){
+function subMovies(stream_id, action) {
   fetch('../movies/strm', {
-    method: 'post',
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({stream_id: stream_id, action: action})
+    method: 'POST',
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stream_id, action })
   })
-  .then(response => response.json())
-  .then(jsonData => {
-    console.log(jsonData)})
-
-  .catch(err => {
-          //error block
-      })
+  .then(response => response.text())
+  .then(msg => showAlert(`.strm Movie file ${action === 'subscribe' ? 'created' : 'removed'}: ${msg}`))
+  .catch(() => showAlert('Error updating movie .strm file', 'danger'));
 }
 
-function subSeries(series_id, action){
+function subSeries(series_id, action) {
   fetch('../series/strm', {
-    method: 'post',
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({series_id: series_id, action: action})
+    method: 'POST',
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ series_id, action })
   })
-  .then(response => response.json())
-  .then(jsonData => {
-    console.log(jsonData)})
-
-  .catch(err => {
-          //error block
-      })
+  .then(response => response.text())
+  .then(msg => showAlert(`.strm Series files ${action === 'subscribe' ? 'created' : 'removed'}: ${msg}`))
+  .catch(() => showAlert('Error updating series .strm files', 'danger'));
 }
 
-function getMovies(){
-$('#seriesContainer').addClass('d-none');
-$('#moviesContainer').removeClass('d-none');
-$('#moviesTable').bootstrapTable('refresh',{ url: '../movies'});
+function getMovies() {
+  $('#seriesContainer').addClass('d-none');
+  $('#moviesContainer').removeClass('d-none');
+  $('#moviesTable').bootstrapTable('refresh', { url: '../movies' });
 }
 
-function getSeries(){
+function getSeries() {
   $('#moviesContainer').addClass('d-none');
   $('#seriesContainer').removeClass('d-none');
-  $('#seriesTable').bootstrapTable('refresh',{ url: '../series'});
+  $('#seriesTable').bootstrapTable('refresh', { url: '../series' });
 }
 
-
 $('#moviesTable').bootstrapTable({
-  columns: [{
-    field: 'subscribed',
-    checkbox: true
-  },{
-    field: 'stream_icon',
-    title: 'Image',
-    formatter: 'imageFormatter',
-    searchable: false,
-    width: 110
-  }, {
-    field: 'name',
-    title: 'Title',
-    sortable: true
-  }, {
-    field: 'rating_5based',
-    title: 'Rating',
-    formatter: 'ratingFormatter',
-    searchable: false,
-    sortable: true
-  }
-
-],
+  columns: [
+    { field: 'subscribed', checkbox: true },
+    { field: 'stream_icon', title: 'Poster', formatter: imageFormatter, searchable: false, width: 90 },
+    { field: 'name', title: 'Title', sortable: true },
+    { field: 'rating_5based', title: 'Rating', formatter: ratingFormatter, searchable: false, sortable: true }
+  ],
   pagination: true,
   sidePagination: 'server',
   search: true,
   checkboxHeader: false,
   onLoadSuccess: initialiseRatings,
-  onCheck: function(row) {subMovies(row.stream_id,'subscribe')},
-  onUncheck: function(row) {subMovies(row.stream_id,'unsubscribe')},
+  onCheck: (row) => subMovies(row.stream_id, 'subscribe'),
+  onUncheck: (row) => subMovies(row.stream_id, 'unsubscribe')
 });
 
 $('#seriesTable').bootstrapTable({
-  columns: [{
-    field: 'subscribed',
-    checkbox: true
-  },{
-    field: 'cover',
-    title: 'Image',
-    formatter: 'imageFormatter',
-    searchable: false,
-    width: 110
-  }, {
-    field: 'name',
-    title: 'Title',
-    sortable: true
-  }, {
-    field: 'rating_5based',
-    title: 'Rating',
-    formatter: 'ratingFormatter',
-    searchable: false,
-    sortable: true
-  },{
-    field: 'releaseDate',
-    title: 'Release Date',
-    searchable: false,
-    sortable: true,
-    formatter: 'dateStringFormatter'
-  },{
-    field: 'last_modified',
-    title: 'Last Updated',
-    searchable: false,
-    sortable: true,
-    formatter: 'epochFormatter'
-  },{
-    field: 'plot',
-    title: 'Description',
-    searchable: false
-  }
-
-],
+  columns: [
+    { field: 'subscribed', checkbox: true },
+    { field: 'cover', title: 'Poster', formatter: imageFormatter, searchable: false, width: 90 },
+    { field: 'name', title: 'Title', sortable: true },
+    { field: 'rating_5based', title: 'Rating', formatter: ratingFormatter, searchable: false, sortable: true },
+    { field: 'releaseDate', title: 'Release Date', searchable: false, sortable: true, formatter: dateStringFormatter },
+    { field: 'last_modified', title: 'Updated', searchable: false, sortable: true, formatter: epochFormatter }
+  ],
   pagination: true,
   sidePagination: 'server',
   search: true,
   checkboxHeader: false,
   onLoadSuccess: initialiseRatings,
-  onCheck: function(row) {subSeries(row.series_id,'subscribe')},
-  onUncheck: function(row) {subSeries(row.series_id,'unsubscribe')},
+  onCheck: (row) => subSeries(row.series_id, 'subscribe'),
+  onUncheck: (row) => subSeries(row.series_id, 'unsubscribe')
 });
 
-function initialiseRatings(){
+function initialiseRatings() {
   $('.rating-stars').rating({
     'displayOnly': true,
     'showCaption': false,
