@@ -3,6 +3,10 @@ const usernameInput = document.getElementById('usernameInput');
 const passwordInput = document.getElementById('passwordInput');
 const vodPathInput = document.getElementById('vodPathInput');
 const seriesPathInput = document.getElementById('seriesPathInput');
+const downloadMoviesPathInput = document.getElementById('downloadMoviesPathInput');
+const downloadSeriesPathInput = document.getElementById('downloadSeriesPathInput');
+const maxConcurrentInput = document.getElementById('maxConcurrentInput');
+const channelsServerInput = document.getElementById('channelsServerInput');
 
 let hlsPlayer = null;
 
@@ -38,6 +42,10 @@ function getOptions() {
       passwordInput.value = jsonData.password || '';
       vodPathInput.value = jsonData.vodPath || '';
       seriesPathInput.value = jsonData.seriesPath || '';
+      downloadMoviesPathInput.value = jsonData.downloadMoviesPath || '';
+      downloadSeriesPathInput.value = jsonData.downloadSeriesPath || '';
+      maxConcurrentInput.value = jsonData.maxConcurrentDownloads || 2;
+      channelsServerInput.value = jsonData.channelsServer || '';
     })
     .catch(err => console.error("Error loading settings:", err));
 }
@@ -48,17 +56,27 @@ function saveOptions() {
     username: usernameInput.value,
     password: passwordInput.value,
     vodPath: vodPathInput.value,
-    seriesPath: seriesPathInput.value
+    seriesPath: seriesPathInput.value,
+    downloadMoviesPath: downloadMoviesPathInput.value,
+    downloadSeriesPath: downloadSeriesPathInput.value,
+    maxConcurrentDownloads: maxConcurrentInput.value,
+    channelsServer: channelsServerInput.value
   };
   fetch('../options', {
     method: 'POST',
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(optionsBody)
   })
-  .then(response => response.text())
-  .then(() => showAlert('Configuration saved successfully!'))
-  .catch(err => showAlert('Error saving configuration.', 'danger'));
+  .then(async response => {
+    const text = await response.text();
+    if (!response.ok) throw new Error(text);
+    showAlert('Configuration saved successfully!');
+  })
+  .catch(err => showAlert(`Error saving configuration: ${escapeHtml(err.message)}`, 'danger'));
 }
+
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const imageFormatter = (value) => {
   return value ? `<img src='${value}' class="img-thumbnail" style="max-width: 80px;">` : '';
@@ -73,6 +91,7 @@ const movieActionFormatter = (value, row) => {
   return `
     <div class="btn-group btn-group-sm">
       <button class="btn btn-outline-info" onclick="openDetails('movie', '${row.stream_id}')">Details</button>
+      <button class="btn btn-outline-warning" data-dl="movie" data-id="${row.stream_id}" data-key="movie:${row.stream_id}">⬇ Download</button>
       <button class="btn btn-outline-success" onclick="playMediaDirect('/stream-proxy?url=' + encodeURIComponent('${xtreamServerInput.value}/movie/${usernameInput.value}/${passwordInput.value}/${row.stream_id}.${row.container_extension || 'mp4'}'), '${row.name.replace(/'/g, "\'")}')">▶ Play</button>
     </div>
   `;
@@ -80,7 +99,10 @@ const movieActionFormatter = (value, row) => {
 
 const seriesActionFormatter = (value, row) => {
   return `
-    <button class="btn btn-sm btn-outline-info" onclick="openDetails('series', '${row.series_id}')">Episodes & Details</button>
+    <div class="btn-group btn-group-sm">
+      <button class="btn btn-outline-info" onclick="openDetails('series', '${row.series_id}')">Episodes & Details</button>
+      <button class="btn btn-outline-warning" data-dl="series" data-id="${row.series_id}">⬇ Download all</button>
+    </div>
   `;
 };
 
@@ -123,15 +145,141 @@ function subSeries(series_id, action) {
 }
 
 function getMovies() {
-  $('#seriesContainer').addClass('d-none');
-  $('#moviesContainer').removeClass('d-none');
+  showSection('moviesContainer');
   $('#moviesTable').bootstrapTable('refresh', { url: '../movies' });
 }
 
 function getSeries() {
-  $('#moviesContainer').addClass('d-none');
-  $('#seriesContainer').removeClass('d-none');
+  showSection('seriesContainer');
   $('#seriesTable').bootstrapTable('refresh', { url: '../series' });
+}
+
+function showSection(id) {
+  ['moviesContainer', 'seriesContainer', 'downloadsContainer'].forEach(c =>
+    document.getElementById(c).classList.toggle('d-none', c !== id));
+  if (id !== 'downloadsContainer') stopDownloadsPolling();
+  hideConfigPanel();
+}
+
+// Collapse the configuration form (the toggle button reopens it); on mobile also close the drawer.
+function hideConfigPanel() {
+  bootstrap.Collapse.getOrCreateInstance(document.getElementById('configPanel'), { toggle: false }).hide();
+  const drawer = bootstrap.Offcanvas.getInstance(document.getElementById('sidebarMenu'));
+  if (drawer) drawer.hide();
+}
+
+// ---- Downloads ----
+let downloadsTimer = null;
+
+function getDownloads() {
+  showSection('downloadsContainer');
+  loadDownloads();
+  stopDownloadsPolling();
+  downloadsTimer = setInterval(loadDownloads, 2000);
+}
+
+function stopDownloadsPolling() {
+  if (downloadsTimer) clearInterval(downloadsTimer);
+  downloadsTimer = null;
+}
+
+const formatBytes = (n) => {
+  if (!n) return '0 MB';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(i > 1 ? 1 : 0)} ${units[i]}`;
+};
+
+const statusBadge = {
+  queued: 'secondary', downloading: 'info', done: 'success', error: 'danger', cancelled: 'dark'
+};
+
+function loadDownloads() {
+  fetch('../downloads').then(r => r.json()).then(items => {
+    const body = document.getElementById('downloadsBody');
+    if (!items.length) {
+      body.innerHTML = '<tr><td colspan="4" class="text-secondary text-center py-4">Nothing queued. Use ⬇ Download on a movie, series, season or episode.</td></tr>';
+      return;
+    }
+    body.innerHTML = items.slice().reverse().map(i => {
+      const pct = i.status === 'done' ? 100 : (i.total ? Math.min(100, Math.round(i.bytes / i.total * 100)) : 0);
+      const size = i.total ? `${formatBytes(i.bytes)} / ${formatBytes(i.total)}` : (i.bytes ? formatBytes(i.bytes) : '');
+      const canCancel = i.status === 'queued' || i.status === 'downloading';
+      const canRetry = i.status === 'error' || i.status === 'cancelled';
+      return `<tr>
+        <td><div>${escapeHtml(i.title)}</div><small class="text-secondary">${escapeHtml(i.destPath)}</small></td>
+        <td>
+          <div class="progress" style="height: 6px"><div class="progress-bar" style="width:${pct}%"></div></div>
+          <small class="text-secondary">${size}</small>
+        </td>
+        <td><span class="badge text-bg-${statusBadge[i.status] || 'secondary'}">${i.status}</span>
+          ${i.error ? `<div class="small text-danger">${escapeHtml(i.error)}</div>` : ''}</td>
+        <td class="text-end text-nowrap">
+          ${canCancel ? `<button class="btn btn-sm btn-outline-secondary" data-dl-act="cancel" data-id="${i.id}">Cancel</button>` : ''}
+          ${canRetry ? `<button class="btn btn-sm btn-outline-warning" data-dl-act="retry" data-id="${i.id}">Retry</button>` : ''}
+          <button class="btn btn-sm btn-outline-danger" data-dl-act="remove" data-id="${i.id}">Remove</button>
+        </td></tr>`;
+    }).join('');
+  }).catch(err => console.error('Error loading downloads:', err));
+}
+
+// Reflect the queue state on any download buttons that carry a data-key (details modal, movie rows).
+function markDownloadStates(root = document) {
+  fetch('../downloads').then(r => r.json()).then(items => {
+    const byKey = new Map(items.map(i => [i.key, i]));
+    root.querySelectorAll('[data-dl][data-key]').forEach(btn => {
+      const item = byKey.get(btn.dataset.key);
+      if (!item) return;
+      btn.textContent = item.status === 'done' ? '✓ Downloaded' : item.status === 'error' ? 'Retry download' : '✓ Queued';
+      btn.disabled = item.status !== 'error';
+    });
+  }).catch(() => {});
+}
+
+document.addEventListener('click', (e) => {
+  const dlBtn = e.target.closest('[data-dl]');
+  if (dlBtn) return queueDownload(dlBtn);
+
+  const actBtn = e.target.closest('[data-dl-act]');
+  if (!actBtn) return;
+  const { dlAct, id } = actBtn.dataset;
+  let request;
+  if (dlAct === 'clear') request = fetch('../downloads-clear', { method: 'POST' });
+  else if (dlAct === 'remove') request = fetch(`../downloads/${id}`, { method: 'DELETE' });
+  else request = fetch(`../downloads/${id}/${dlAct}`, { method: 'POST' });
+  request.then(loadDownloads).catch(() => showAlert('Download action failed', 'danger'));
+});
+
+function queueDownload(btn) {
+  const { dl, id, season, ep } = btn.dataset;
+  let body;
+  if (dl === 'movie') body = { type: 'movie', stream_id: id };
+  else if (dl === 'series') body = { type: 'series', series_id: id };
+  else if (dl === 'season') body = { type: 'series', series_id: id, seasons: [season] };
+  else body = { type: 'series', series_id: id, episode_ids: [ep] };
+
+  const original = btn.textContent;
+  btn.disabled = true;
+  fetch('../downloads', {
+    method: 'POST',
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  })
+  .then(async response => {
+    const text = await response.text();
+    if (!response.ok) throw new Error(text);
+    const { added, skipped } = JSON.parse(text);
+    showAlert(`Queued ${added} download${added === 1 ? '' : 's'}${skipped ? ` (${skipped} already queued or downloaded)` : ''}.`);
+    if (dl === 'movie' || dl === 'episode') btn.textContent = '✓ Queued';
+    else { btn.textContent = original; btn.disabled = false; }
+    if (btn.closest('#detailsModal')) markDownloadStates(document.getElementById('detailsModal'));
+  })
+  .catch(err => {
+    btn.textContent = original;
+    btn.disabled = false;
+    showAlert(`Could not queue download: ${escapeHtml(err.message)}`, 'danger');
+  });
 }
 
 // Media Details Modal Handler
@@ -167,6 +315,7 @@ function openDetails(type, id) {
               <p class="text-muted mb-3"><strong>Release Date:</strong> ${info.releasedate || 'N/A'}</p>
               <p class="mb-3">${info.plot || 'No description available.'}</p>
               <button class="btn btn-success" onclick="bootstrap.Modal.getInstance(document.getElementById('detailsModal')).hide(); playMediaDirect('${streamUrl}', '${(info.name || 'Movie').replace(/'/g, "\'")}')">▶ Play Movie in Browser</button>
+              <button class="btn btn-outline-warning ms-1" data-dl="movie" data-id="${movieData.stream_id}" data-key="movie:${movieData.stream_id}">⬇ Download</button>
             </div>
           </div>`;
       } else {
@@ -186,6 +335,9 @@ function openDetails(type, id) {
 
           seasonsContentHTML += `
             <div class="tab-pane fade show ${isActive}" id="season-${seasonNum}" role="tabpanel">
+              <div class="text-end mb-2">
+                <button class="btn btn-sm btn-outline-warning" data-dl="season" data-id="${id}" data-season="${seasonNum}">⬇ Download season ${seasonNum}</button>
+              </div>
               <div class="list-group list-group-flush">`;
 
           episodes[seasonNum].forEach(ep => {
@@ -197,6 +349,7 @@ function openDetails(type, id) {
                   ${ep.info && ep.info.plot ? `<br><small class="text-muted">${ep.info.plot}</small>` : ''}
                 </div>
                 <button class="btn btn-sm btn-outline-success ms-2" onclick="bootstrap.Modal.getInstance(document.getElementById('detailsModal')).hide(); playMediaDirect('${epUrl}', '${(info.name + ' - S' + seasonNum + 'E' + ep.episode_num).replace(/'/g, "\'")}')">▶ Play</button>
+                <button class="btn btn-sm btn-outline-warning ms-1 text-nowrap" data-dl="episode" data-id="${id}" data-ep="${ep.id}" data-key="episode:${ep.id}">⬇ Download</button>
               </div>`;
           });
 
@@ -215,11 +368,13 @@ function openDetails(type, id) {
               <h4 class="mb-2">${info.name || 'Series Details'}</h4>
               <p class="text-muted mb-2"><strong>Genre:</strong> ${info.genre || 'N/A'} | <strong>Rating:</strong> ⭐ ${info.rating || 'N/A'}</p>
               <p class="mb-3">${info.plot || 'No description available.'}</p>
+              <button class="btn btn-sm btn-outline-warning mb-3" data-dl="series" data-id="${id}">⬇ Download entire series</button>
               ${seasonsTabsHTML}
               ${seasonsContentHTML}
             </div>
           </div>`;
       }
+      markDownloadStates(modalBody);
     })
     .catch(err => {
       modalBody.innerHTML = `<div class="alert alert-danger">Failed to load media details: ${err.message}</div>`;
@@ -283,6 +438,7 @@ $('#seriesTable').bootstrapTable({
 });
 
 function initialiseRatings() {
+  markDownloadStates(document.getElementById('moviesContainer'));
   $('.rating-stars').rating({
     'displayOnly': true,
     'showCaption': false,

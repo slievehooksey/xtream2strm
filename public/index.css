@@ -3,12 +3,21 @@ body {
   overflow-x: hidden;
 }
 
+/* Scrollable settings panel. max-height (not height) because Bootstrap's .offcanvas-md
+   sets `height: auto !important`, which would defeat a fixed height. */
+#sidebarMenu {
+  max-height: 100vh;
+  max-height: 100dvh; /* dvh excludes mobile browser toolbars, so the bottom stays reachable by touch */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 @media (min-width: 768px) {
   #sidebarMenu {
     position: sticky;
     top: 0;
-    height: 100vh;
-    overflow-y: auto;
+    align-self: flex-start;
   }
 }
 

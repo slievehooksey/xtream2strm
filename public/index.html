@@ -30,6 +30,11 @@
                 <h2 class="fs-5 text-white mb-3 d-none d-md-block">Xtream to .strm</h2>
                 <hr class="text-secondary d-none d-md-block">
 
+                <button class="btn btn-outline-secondary btn-sm w-100 text-start mb-2" type="button"
+                        data-bs-toggle="collapse" data-bs-target="#configPanel"
+                        aria-expanded="true" aria-controls="configPanel">⚙️ Configuration</button>
+
+                <div class="collapse show" id="configPanel">
                 <form id="optionsForm" class="d-flex flex-column gap-2">
                     <div>
                         <label for="xtreamServerInput" class="form-label small">Xtream Server</label>
@@ -51,14 +56,35 @@
                         <label for="seriesPathInput" class="form-label small">Series Path</label>
                         <input type="text" class="form-control form-control-sm" id="seriesPathInput" placeholder="/media/series">
                     </div>
+                    <div>
+                        <label for="channelsServerInput" class="form-label small">Channels DVR Server</label>
+                        <input type="url" class="form-control form-control-sm" id="channelsServerInput" placeholder="http://channels-dvr.local:8089">
+                        <div class="form-text">Optional. Asked to rescan when subscribed series change; leave blank to disable.</div>
+                    </div>
+                    <hr class="text-secondary my-1">
+                    <div class="small text-secondary">Downloads (actual video files)</div>
+                    <div>
+                        <label for="downloadMoviesPathInput" class="form-label small">Movies Download Folder</label>
+                        <input type="text" class="form-control form-control-sm" id="downloadMoviesPathInput" placeholder="/downloads/movies">
+                    </div>
+                    <div>
+                        <label for="downloadSeriesPathInput" class="form-label small">Series Download Folder</label>
+                        <input type="text" class="form-control form-control-sm" id="downloadSeriesPathInput" placeholder="/downloads/series">
+                    </div>
+                    <div>
+                        <label for="maxConcurrentInput" class="form-label small">Concurrent Downloads</label>
+                        <input type="number" min="1" max="10" step="1" class="form-control form-control-sm" id="maxConcurrentInput" value="2">
+                    </div>
                     <button id="saveOptionsBtn" type="button" class="btn btn-primary btn-sm mt-2 w-100" onclick="saveOptions()">Save Config</button>
                 </form>
+                </div>
 
                 <hr class="text-secondary my-3">
 
                 <div class="d-grid gap-2">
                     <button id="getMoviesBtn" type="button" class="btn btn-outline-info btn-sm" onclick="getMovies()">Manage Movies</button>
                     <button id="getSeriesBtn" type="button" class="btn btn-outline-info btn-sm" onclick="getSeries()">Manage Series</button>
+                    <button id="getDownloadsBtn" type="button" class="btn btn-outline-warning btn-sm" onclick="getDownloads()">Downloads</button>
                 </div>
             </aside>
 
@@ -76,6 +102,18 @@
                     <h3 class="h5 mb-3">TV Series</h3>
                     <div class="table-responsive">
                         <table id="seriesTable"></table>
+                    </div>
+                </div>
+                <div id="downloadsContainer" class="d-none">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h3 class="h5 mb-0">Downloads</h3>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-dl-act="clear">Clear finished</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead><tr><th>Title</th><th style="width:28%">Progress</th><th>Status</th><th></th></tr></thead>
+                            <tbody id="downloadsBody"></tbody>
+                        </table>
                     </div>
                 </div>
             </main>

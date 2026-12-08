@@ -3,6 +3,7 @@ const axios = require("axios");
 const Storage = require('node-storage');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createDownloadManager, safeName } = require('./downloads');
 
 const config = new Storage('config/default.json');
 
@@ -13,6 +14,9 @@ let options = {
     channelsServer: config.get('channelsServer'),
     vodPath: config.get('vodPath'),
     seriesPath: config.get('seriesPath'),
+    downloadMoviesPath: config.get('downloadMoviesPath') ?? '',
+    downloadSeriesPath: config.get('downloadSeriesPath') ?? '',
+    maxConcurrentDownloads: config.get('maxConcurrentDownloads') ?? 2,
     subscribedMovies: config.get('subscribedMovies') ?? [],
     subscribedSeries: config.get('subscribedSeries') ?? [],
     subscribedRefreshInterval: config.get('subscribedRefreshInterval') ?? 21600000
@@ -36,6 +40,13 @@ const sanitizeName = (name) => (name || '').replace(/[/\\?%*:|"<>]/g, '').trim()
 app.get('/options', (req, res) => res.json(options));
 
 app.post('/options', (req, res) => {
+    let maxConcurrent;
+    if (req.body.maxConcurrentDownloads !== undefined) {
+        maxConcurrent = parseInt(req.body.maxConcurrentDownloads, 10);
+        if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 10) {
+            return res.status(400).send("maxConcurrentDownloads must be a whole number from 1 to 10");
+        }
+    }
     options.xtreamServer = req.body.xtreamServer;
     options.username = req.body.username;
     options.password = req.body.password;
@@ -46,8 +57,113 @@ app.post('/options', (req, res) => {
     config.put('password', options.password);
     config.put('vodPath', options.vodPath);
     config.put('seriesPath', options.seriesPath);
+
+    // Download settings are optional so older clients that don't send them don't wipe them.
+    if (typeof req.body.channelsServer === 'string') {
+        options.channelsServer = req.body.channelsServer.trim().replace(/\/+$/, '');
+        config.put('channelsServer', options.channelsServer);
+    }
+    if (typeof req.body.downloadMoviesPath === 'string') {
+        options.downloadMoviesPath = req.body.downloadMoviesPath.trim();
+        config.put('downloadMoviesPath', options.downloadMoviesPath);
+    }
+    if (typeof req.body.downloadSeriesPath === 'string') {
+        options.downloadSeriesPath = req.body.downloadSeriesPath.trim();
+        config.put('downloadSeriesPath', options.downloadSeriesPath);
+    }
+    if (maxConcurrent !== undefined) {
+        options.maxConcurrentDownloads = maxConcurrent;
+        config.put('maxConcurrentDownloads', maxConcurrent);
+    }
+    downloads.pump(); // a higher limit starts waiting items immediately; a lower one applies as running ones finish
     return res.send("success");
 });
+
+// ---- Downloads (real files, as opposed to .strm links) ----
+const downloads = createDownloadManager({ getOptions: () => options, storage: config });
+
+app.get('/downloads', (req, res) => res.json(downloads.list()));
+
+// Mark movies / series / seasons / episodes for download.
+// Movie:   { type: 'movie',  stream_id }
+// Series:  { type: 'series', series_id, seasons?: ['1','2'], episode_ids?: ['123'] }
+//          (neither seasons nor episode_ids => the whole series)
+app.post('/downloads', async (req, res) => {
+    if (!options.xtreamServer || !options.username || !options.password) {
+        return res.status(400).send("Xtream server settings are not configured");
+    }
+    try {
+        let added = 0, skipped = 0;
+        const tally = (result) => (result === 'added' ? added++ : skipped++);
+
+        if (req.body.type === 'movie') {
+            if (!options.downloadMoviesPath) return res.status(400).send("Set a Movies download folder first");
+            await refreshMovieList();
+            const movie = moviesData.find(m => m.stream_id == req.body.stream_id);
+            if (!movie) return res.status(404).send("Movie not found");
+            const ext = movie.container_extension || 'mp4';
+            tally(downloads.enqueue({
+                key: `movie:${movie.stream_id}`,
+                type: 'movie',
+                remoteId: movie.stream_id,
+                ext,
+                title: movie.name,
+                destPath: path.join(options.downloadMoviesPath, `${safeName(movie.name)}.${ext}`)
+            }));
+        } else if (req.body.type === 'series') {
+            if (!options.downloadSeriesPath) return res.status(400).send("Set a Series download folder first");
+            const url = `${options.xtreamServer}/player_api.php?username=${options.username}&password=${options.password}&action=get_series_info&series_id=${req.body.series_id}`;
+            const info = (await axios.get(url)).data || {};
+            await refreshSeriesList();
+            const listed = seriesData.find(s => s.series_id == req.body.series_id);
+            const seriesName = (listed && listed.name) || (info.info && info.info.name);
+            if (!seriesName) return res.status(404).send("Series not found");
+            const releaseDate = (listed && listed.releaseDate) || (info.info && info.info.releaseDate);
+            const year = releaseDate ? ` (${releaseDate.substring(0, 4)})` : '';
+            const seasons = Array.isArray(req.body.seasons) ? req.body.seasons.map(String) : null;
+            const episodeIds = Array.isArray(req.body.episode_ids) ? req.body.episode_ids.map(String) : null;
+
+            for (const [season, episodes] of Object.entries(info.episodes || {})) {
+                if (seasons && !seasons.includes(String(season))) continue;
+                for (const ep of episodes) {
+                    if (episodeIds && !episodeIds.includes(String(ep.id))) continue;
+                    const ext = ep.container_extension || 'mp4';
+                    const code = `S${String(season).padStart(2, '0')}E${String(ep.episode_num).padStart(2, '0')}`;
+                    tally(downloads.enqueue({
+                        key: `episode:${ep.id}`,
+                        type: 'series',
+                        remoteId: ep.id,
+                        ext,
+                        // Some providers already put "Show - S01E01 - " in the episode title; don't repeat it.
+                        title: ep.title && ep.title.includes(code)
+                            ? ep.title
+                            : `${seriesName} - ${code}${ep.title ? ` - ${ep.title}` : ''}`,
+                        destPath: path.join(
+                            options.downloadSeriesPath,
+                            `${safeName(seriesName)}${year}`,
+                            `Season ${String(season).padStart(2, '0')}`,
+                            `${safeName(seriesName)} - ${code}.${ext}`
+                        )
+                    }));
+                }
+            }
+        } else {
+            return res.status(400).send("type must be 'movie' or 'series'");
+        }
+        return res.json({ added, skipped });
+    } catch (err) {
+        console.error("Error queueing downloads:", err.message);
+        return res.status(500).send(err.message);
+    }
+});
+
+app.post('/downloads/:id/cancel', (req, res) =>
+    downloads.cancel(parseInt(req.params.id, 10)) ? res.send("ok") : res.status(404).send("not found"));
+app.post('/downloads/:id/retry', (req, res) =>
+    downloads.retry(parseInt(req.params.id, 10)) ? res.send("ok") : res.status(404).send("not retryable"));
+app.delete('/downloads/:id', (req, res) =>
+    downloads.remove(parseInt(req.params.id, 10)) ? res.send("ok") : res.status(404).send("not found"));
+app.post('/downloads-clear', (req, res) => res.json({ cleared: downloads.clearFinished() }));
 
 app.get('/movies', async (req, res) => {
     if (!options.xtreamServer || !options.username || !options.password) {
@@ -360,6 +476,7 @@ async function updateSubscriptions() {
     }
 }
 
+downloads.pump(); // resume anything left queued from the previous run
 updateSubscriptions();
 setInterval(() => {
     updateSubscriptions();
